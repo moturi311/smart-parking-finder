@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
-import { 
+import {
   ArrowLeft,
   TrendingUp,
   TrendingDown,
@@ -14,26 +14,34 @@ import {
   RefreshCw,
   BarChart3,
   PieChart,
-  Activity
+  Activity,
+  Building2
 } from 'lucide-react';
 import { AreaChart, Area, PieChart as RechartsPieChart, Cell, ResponsiveContainer, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
+import { analyticsAPI, parkingAPI, socketEvents, initializeSocket } from '../services/api';
+import { useParking } from '../contexts/ParkingContext';
+import ParkingLocationManager from '../components/ParkingLocationManager';
 
 const AdminDashboard: React.FC = () => {
   const navigate = useNavigate();
   const [selectedTimeRange, setSelectedTimeRange] = useState('24h');
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [showLocationManager, setShowLocationManager] = useState(false);
 
-  // Mock real-time data
+  // Real-time dashboard data
   const [dashboardData, setDashboardData] = useState({
-    totalRevenue: 285000, // KSH 285,000
-    totalBookings: 342,
-    occupancyRate: 78,
-    avgDuration: 2.4,
-    revenueChange: 12.5,
-    bookingsChange: -3.2,
-    occupancyChange: 8.1,
-    durationChange: 0.3,
+    totalRevenue: 0,
+    totalBookings: 0,
+    occupancyRate: 0,
+    avgDuration: 0,
+    revenueChange: 0,
+    bookingsChange: 0,
+    occupancyChange: 0,
+    durationChange: 0,
+    revenueData: [],
+    locationStats: [],
   });
+  const [error, setError] = useState<string | null>(null);
 
   // Mock chart data
   const revenueData = [
@@ -61,23 +69,68 @@ const AdminDashboard: React.FC = () => {
     { location: 'CBD Plaza', total: 80, occupied: 62, revenue: 37200 },
   ];
 
+  // Fetch dashboard data
+  const fetchDashboardData = async () => {
+    setIsRefreshing(true);
+    setError(null);
+    try {
+      const response = await analyticsAPI.getDashboard() as any;
+      if (response && response.success) {
+        setDashboardData(response.data);
+      }
+    } catch (error) {
+      console.error('Error fetching dashboard data:', error);
+      setError('Failed to load dashboard data');
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
   useEffect(() => {
-    // Simulate real-time updates
-    const interval = setInterval(() => {
+    // Initialize socket connection
+    const socket = initializeSocket();
+    
+    // Join admin room for real-time updates
+    socketEvents.joinAdmin();
+    
+    // Load initial data
+    fetchDashboardData();
+    
+    // Set up real-time event listeners
+    socketEvents.onAnalyticsUpdated((data: any) => {
+      console.log('Analytics updated:', data);
+      setDashboardData(data);
+    });
+
+    socketEvents.onNewBooking((booking: any) => {
+      console.log('New booking received:', booking);
+      // Update dashboard metrics
       setDashboardData(prev => ({
         ...prev,
-        totalRevenue: prev.totalRevenue + Math.floor(Math.random() * 2000), // KSH increments
-        totalBookings: prev.totalBookings + Math.floor(Math.random() * 3),
-        occupancyRate: Math.max(60, Math.min(95, prev.occupancyRate + (Math.random() - 0.5) * 5)),
+        totalBookings: prev.totalBookings + 1,
+        totalRevenue: prev.totalRevenue + booking.pricing.totalAmount,
       }));
-    }, 5000);
+    });
 
-    return () => clearInterval(interval);
+    // Auto-refresh every 30 seconds
+    const interval = setInterval(() => {
+      fetchDashboardData();
+    }, 30000);
+
+    return () => {
+      clearInterval(interval);
+      socketEvents.removeAllListeners();
+    };
   }, []);
 
-  const handleRefresh = () => {
-    setIsRefreshing(true);
-    setTimeout(() => setIsRefreshing(false), 2000);
+  const handleRefresh = async () => {
+    await fetchDashboardData();
+    // Trigger analytics update for all connected clients
+    try {
+      await analyticsAPI.triggerUpdate();
+    } catch (error) {
+      console.error('Error triggering analytics update:', error);
+    }
   };
 
   const MetricCard = ({ title, value, change, icon: Icon, color, prefix = '', suffix = '' }: any) => (
@@ -129,6 +182,16 @@ const AdminDashboard: React.FC = () => {
         </div>
 
         <div className="flex items-center space-x-3">
+          <motion.button
+            className="glass-button px-4 py-2 rounded-xl flex items-center space-x-2"
+            whileHover={{ scale: 1.05 }}
+            whileTap={{ scale: 0.95 }}
+            onClick={() => setShowLocationManager(true)}
+          >
+            <Building2 className="w-4 h-4 text-purple-400" />
+            <span className="text-sm text-white">Manage Locations</span>
+          </motion.button>
+
           <motion.button
             className="glass-button p-3 rounded-full"
             whileHover={{ scale: 1.1 }}
@@ -230,7 +293,7 @@ const AdminDashboard: React.FC = () => {
           </div>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={revenueData}>
+              <AreaChart data={dashboardData.revenueData.length > 0 ? dashboardData.revenueData : revenueData}>
                 <defs>
                   <linearGradient id="revenueGradient" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#10b981" stopOpacity={0.8}/>
@@ -245,7 +308,7 @@ const AdminDashboard: React.FC = () => {
                     backgroundColor: 'rgba(0, 0, 0, 0.8)', 
                     border: '1px solid rgba(255, 255, 255, 0.2)',
                     borderRadius: '8px'
-                  }}
+                  }} 
                 />
                 <Area 
                   type="monotone" 
@@ -388,6 +451,13 @@ const AdminDashboard: React.FC = () => {
         <div className="w-2 h-2 bg-green-400 rounded-full animate-pulse" />
         <span className="text-sm text-gray-300">Live Updates</span>
       </motion.div>
+
+      {/* Parking Location Manager Modal */}
+      {showLocationManager && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50">
+          <ParkingLocationManager onClose={() => setShowLocationManager(false)} />
+        </div>
+      )}
     </div>
   );
 };

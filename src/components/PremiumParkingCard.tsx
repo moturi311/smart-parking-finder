@@ -108,7 +108,7 @@ const PremiumParkingCard: React.FC<PremiumParkingCardProps> = ({ spot }) => {
           {/* Distance */}
           <div className="flex items-center text-sm text-gray-300">
             <Navigation className="w-4 h-4 mr-1 text-blue-400" />
-            <span>{spot.distance} mi</span>
+            <span>{spot.distance} km</span>
           </div>
 
           {/* Rating */}

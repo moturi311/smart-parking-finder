@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useParking } from '../contexts/ParkingContext';
+import { isValidCoordinates, sanitizeCoordinates, testCoordinateValidation } from '../utils/geolocation';
 import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import '../styles/mapbox-custom.css';
@@ -41,35 +42,49 @@ const MapPage: React.FC = () => {
     }
   }, [initialSelectedSpot, setSelectedSpot]);
 
+  // Run coordinate validation test on component mount
+  useEffect(() => {
+    testCoordinateValidation();
+  }, []);
+
   // Initialize Mapbox map
   useEffect(() => {
     if (!mapContainerRef.current) return;
 
-    const map = new mapboxgl.Map({
-      container: mapContainerRef.current,
-      style: mapStyle === 'satellite' ? 'mapbox://styles/mapbox/satellite-v9' : 'mapbox://styles/mapbox/streets-v11',
-      center: [userLocation.lng, userLocation.lat],
-      zoom: 12,
-      pitch: 45,
-      bearing: 0
-    });
+    try {
+      // Validate user location coordinates
+      const validUserLocation = isValidCoordinates(userLocation) 
+        ? userLocation 
+        : { lat: -1.2921, lng: 36.8219 }; // Nairobi center fallback
 
-    mapRef.current = map;
+      const map = new mapboxgl.Map({
+        container: mapContainerRef.current,
+        style: mapStyle === 'satellite' ? 'mapbox://styles/mapbox/satellite-v9' : 'mapbox://styles/mapbox/streets-v11',
+        center: [validUserLocation.lng, validUserLocation.lat],
+        zoom: 12,
+        pitch: 45,
+        bearing: 0
+      });
 
-    // Add navigation controls
-    map.addControl(new mapboxgl.NavigationControl(), 'top-right');
+      mapRef.current = map;
 
-    // Add user location marker
-    new mapboxgl.Marker({
-      color: '#3b82f6',
-      scale: 0.8
-    })
-      .setLngLat([userLocation.lng, userLocation.lat])
-      .addTo(map);
+      // Add navigation controls
+      map.addControl(new mapboxgl.NavigationControl(), 'top-right');
 
-    return () => {
-      map.remove();
-    };
+      // Add user location marker
+      new mapboxgl.Marker({
+        color: '#3b82f6',
+        scale: 0.8
+      })
+        .setLngLat([validUserLocation.lng, validUserLocation.lat])
+        .addTo(map);
+
+      return () => {
+        map.remove();
+      };
+    } catch (error) {
+      console.error('Error initializing map:', error);
+    }
   }, [userLocation.lat, userLocation.lng, mapStyle]);
 
   // Add parking spot markers
@@ -80,8 +95,16 @@ const MapPage: React.FC = () => {
     markersRef.current.forEach(marker => marker.remove());
     markersRef.current = [];
 
-    // Add new markers for each parking spot
+    // Add new markers for each parking spot with valid coordinates
     parkingSpots.forEach(spot => {
+      // Validate and sanitize coordinates
+      if (!isValidCoordinates(spot.location)) {
+        console.warn(`Invalid coordinates for parking spot ${spot.name}:`, spot.location);
+        return; // Skip this spot
+      }
+
+      const sanitizedCoords = sanitizeCoordinates(spot.location);
+      
       // Create custom marker element
       const markerEl = document.createElement('div');
       markerEl.className = 'parking-marker';
@@ -96,21 +119,25 @@ const MapPage: React.FC = () => {
         </div>
       `;
 
-      const marker = new mapboxgl.Marker(markerEl)
-        .setLngLat([spot.location.lng, spot.location.lat])
-        .addTo(mapRef.current!);
+      try {
+        const marker = new mapboxgl.Marker(markerEl)
+          .setLngLat([sanitizedCoords.lng, sanitizedCoords.lat])
+          .addTo(mapRef.current!);
 
-      // Add click event to marker
-      markerEl.addEventListener('click', () => {
-        setSelectedSpot(spot);
-        mapRef.current?.flyTo({
-          center: [spot.location.lng, spot.location.lat],
-          zoom: 15,
-          duration: 1000
+        // Add click event to marker
+        markerEl.addEventListener('click', () => {
+          setSelectedSpot(spot);
+          mapRef.current?.flyTo({
+            center: [sanitizedCoords.lng, sanitizedCoords.lat],
+            zoom: 15,
+            duration: 1000
+          });
         });
-      });
 
-      markersRef.current.push(marker);
+        markersRef.current.push(marker);
+      } catch (error) {
+        console.error(`Failed to create marker for ${spot.name}:`, error);
+      }
     });
 
     return () => {
@@ -222,7 +249,7 @@ const MapPage: React.FC = () => {
                     </div>
                     <div className="flex items-center text-blue-400">
                       <Navigation className="w-4 h-4 mr-1" />
-                      <span>{selectedSpot.distance} mi away</span>
+                      <span>{selectedSpot.distance} km away</span>
                     </div>
                   </div>
                 </div>

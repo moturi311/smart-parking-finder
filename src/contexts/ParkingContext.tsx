@@ -1,4 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { parkingAPI, socketEvents, initializeSocket } from '../services/api';
+import { isValidCoordinates, sanitizeCoordinates, getNairobiCenterCoords } from '../utils/geolocation';
 
 export interface ParkingSpot {
   id: string;
@@ -47,6 +49,10 @@ interface ParkingContextType {
   setFilters: (filters: any) => void;
   refreshData: () => void;
   isLoading: boolean;
+  error: string | null;
+  addParkingSpot: (spot: ParkingSpot) => void;
+  updateParkingSpot: (id: string, spot: ParkingSpot) => void;
+  deleteParkingSpot: (id: string) => void;
 }
 
 const ParkingContext = createContext<ParkingContextType | undefined>(undefined);
@@ -62,6 +68,76 @@ export const useParking = () => {
 interface ParkingProviderProps {
   children: ReactNode;
 }
+
+// Validate and sanitize parking spot data
+const validateParkingSpot = (spot: any): ParkingSpot | null => {
+  try {
+    // Validate required fields
+    if (!spot.name || !spot.location || !spot.pricing || !spot.availability) {
+      console.warn('Missing required fields in parking spot:', spot);
+      return null;
+    }
+
+    // Validate and sanitize coordinates
+    const location = {
+      lat: parseFloat(spot.location.lat),
+      lng: parseFloat(spot.location.lng),
+      address: spot.location.address || 'Unknown address'
+    };
+
+    if (!isValidCoordinates(location)) {
+      console.warn(`Invalid coordinates for parking spot ${spot.name}:`, location);
+      // Use Nairobi center as fallback
+      const fallbackCoords = getNairobiCenterCoords();
+      location.lat = fallbackCoords.lat;
+      location.lng = fallbackCoords.lng;
+    }
+
+    const sanitizedCoords = sanitizeCoordinates({ lat: location.lat, lng: location.lng });
+    
+    return {
+      id: spot.id || spot._id || `parking-${Date.now()}`,
+      name: spot.name,
+      location: {
+        lat: sanitizedCoords.lat,
+        lng: sanitizedCoords.lng,
+        address: location.address
+      },
+      pricing: {
+        hourly: Math.max(0, parseInt(spot.pricing.hourly) || 0),
+        daily: Math.max(0, parseInt(spot.pricing.daily) || 0),
+        monthly: Math.max(0, parseInt(spot.pricing.monthly) || 0),
+      },
+      availability: {
+        total: Math.max(0, parseInt(spot.availability.total) || 0),
+        available: Math.max(0, parseInt(spot.availability.available) || 0),
+        reserved: Math.max(0, parseInt(spot.availability.reserved) || 0),
+      },
+      amenities: Array.isArray(spot.amenities) ? spot.amenities : [],
+      rating: Math.min(5, Math.max(0, parseFloat(spot.rating) || 0)),
+      reviews: Math.max(0, parseInt(spot.reviews) || 0),
+      distance: Math.max(0, parseFloat(spot.distance) || 0),
+      priceTrend: Array.isArray(spot.priceTrend) ? spot.priceTrend : Array.from({ length: 24 }, () => Math.floor(Math.random() * 80) + 40),
+      predictedAvailability: Array.isArray(spot.predictedAvailability) ? spot.predictedAvailability : Array.from({ length: 12 }, (_, i) => ({
+        time: `${i + 8}:00`,
+        available: Math.floor(Math.random() * 30) + 5,
+      })),
+      images: Array.isArray(spot.images) ? spot.images : [
+        'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=400',
+        'https://images.unsplash.com/photo-1558618666-fcd25c85cd64?w=400',
+      ],
+      features: {
+        covered: Boolean(spot.features?.covered),
+        security: Boolean(spot.features?.security),
+        evCharging: Boolean(spot.features?.evCharging),
+        handicapAccessible: Boolean(spot.features?.handicapAccessible),
+      },
+    };
+  } catch (error) {
+    console.error('Error validating parking spot:', error, spot);
+    return null;
+  }
+};
 
 // Mock data generator for dynamic content
 const generateMockParkingSpots = (): ParkingSpot[] => {
@@ -126,37 +202,104 @@ export const ParkingProvider: React.FC<ParkingProviderProps> = ({ children }) =>
   const [selectedSpot, setSelectedSpot] = useState<ParkingSpot | null>(null);
   const [searchLocation, setSearchLocation] = useState('Nairobi, Kenya');
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState({
     maxPrice: 200, // KSH 200 max filter
     maxDistance: 5,
     amenities: [],
   });
 
-  const refreshData = () => {
+  const refreshData = async () => {
     setIsLoading(true);
-    // Simulate API call
-    setTimeout(() => {
+    setError(null);
+    try {
+      const response = await parkingAPI.getAll({ active: true }) as any;
+      if (response && response.success) {
+        // Transform and validate API data
+        const validatedSpots = response.data
+          .map((spot: any) => validateParkingSpot(spot))
+          .filter((spot: ParkingSpot | null) => spot !== null) as ParkingSpot[];
+        
+        setParkingSpots(validatedSpots);
+      }
+    } catch (error) {
+      console.error('Error fetching parking data:', error);
+      setError('Failed to load parking data. Using offline mode.');
+      // Fallback to mock data if API fails
       setParkingSpots(generateMockParkingSpots());
+    } finally {
       setIsLoading(false);
-    }, 1000);
+    }
   };
 
+  // Initialize data and set up real-time updates
   useEffect(() => {
+    // Initialize socket connection
+    const socket = initializeSocket();
+    
+    // Join home room for real-time updates
+    socketEvents.joinHome();
+    
+    // Load initial data
     refreshData();
     
-    // Set up real-time updates
-    const interval = setInterval(() => {
-      setParkingSpots(prev => prev.map(spot => ({
-        ...spot,
-        availability: {
-          ...spot.availability,
-          available: Math.max(0, spot.availability.available + (Math.random() > 0.5 ? 1 : -1)),
-        },
-      })));
-    }, 30000); // Update every 30 seconds
+    // Set up real-time event listeners
+    socketEvents.onParkingUpdated((data: any) => {
+      console.log('Parking data updated:', data);
+      if (data.type === 'created') {
+        const validatedSpot = validateParkingSpot(data.data);
+        if (validatedSpot) {
+          setParkingSpots(prev => [...prev, validatedSpot]);
+        }
+      } else if (data.type === 'updated') {
+        const validatedSpot = validateParkingSpot(data.data);
+        if (validatedSpot) {
+          setParkingSpots(prev => prev.map(spot => 
+            spot.id === data.data._id ? validatedSpot : spot
+          ));
+        }
+      } else if (data.type === 'deleted') {
+        setParkingSpots(prev => prev.filter(spot => spot.id !== data.id));
+      }
+    });
 
-    return () => clearInterval(interval);
+    socketEvents.onAvailabilityChanged((data: any) => {
+      console.log('Availability changed:', data);
+      setParkingSpots(prev => prev.map(spot => 
+        spot.id === data.id 
+          ? { ...spot, availability: data.availability }
+          : spot
+      ));
+    });
+
+    socketEvents.onPricingChanged((data: any) => {
+      console.log('Pricing changed:', data);
+      setParkingSpots(prev => prev.map(spot => 
+        spot.id === data.id 
+          ? { ...spot, pricing: data.pricing }
+          : spot
+      ));
+    });
+
+    // Cleanup on unmount
+    return () => {
+      socketEvents.removeAllListeners();
+    };
   }, []);
+
+  const addParkingSpot = (spot: ParkingSpot) => {
+    setParkingSpots(prev => [...prev, spot]);
+  };
+
+  const updateParkingSpot = (id: string, updatedSpot: ParkingSpot) => {
+    setParkingSpots(prev => prev.map(spot => 
+      spot.id === id ? updatedSpot : spot
+    ));
+  };
+
+  const deleteParkingSpot = (id: string) => {
+    setParkingSpots(prev => prev.filter(spot => spot.id !== id));
+  };
 
   return (
     <ParkingContext.Provider
@@ -168,8 +311,12 @@ export const ParkingProvider: React.FC<ParkingProviderProps> = ({ children }) =>
         setSearchLocation,
         filters,
         setFilters,
-        refreshData,
         isLoading,
+        error,
+        refreshData,
+        addParkingSpot,
+        updateParkingSpot,
+        deleteParkingSpot,
       }}
     >
       {children}

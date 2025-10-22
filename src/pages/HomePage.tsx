@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { useParking } from '../contexts/ParkingContext';
+import { useLocationAndFilters, FilterType } from '../hooks/useLocationAndFilters';
 import { 
   Search, 
   MapPin, 
@@ -12,14 +13,31 @@ import {
   Filter,
   Zap,
   Shield,
-  Car
+  Car,
+  X,
+  Target,
+  AlertCircle
 } from 'lucide-react';
 import PremiumParkingCard from '../components/PremiumParkingCard';
 
 const HomePage: React.FC = () => {
   const navigate = useNavigate();
-  const { parkingSpots, searchLocation, setSearchLocation, isLoading } = useParking();
+  const { parkingSpots, isLoading } = useParking();
   const [showFilters, setShowFilters] = useState(false);
+  const [showAllSpots, setShowAllSpots] = useState(false);
+  
+  const {
+    userLocation,
+    locationError,
+    isLoadingLocation,
+    activeFilter,
+    setActiveFilter,
+    filteredSpots,
+    searchResults,
+    requestLocation,
+    searchQuery,
+    setSearchQuery
+  } = useLocationAndFilters(parkingSpots, '');
 
   const containerVariants = {
     hidden: { opacity: 0 },
@@ -84,11 +102,21 @@ const HomePage: React.FC = () => {
             <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
             <input
               type="text"
-              placeholder="Where do you want to park?"
-              value={searchLocation}
-              onChange={(e) => setSearchLocation(e.target.value)}
+              placeholder="Search parking spots, locations, amenities..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full bg-white/10 border border-white/20 rounded-xl pl-12 pr-16 py-4 text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-400/50"
             />
+            {searchQuery && (
+              <motion.button
+                className="absolute right-12 top-1/2 transform -translate-y-1/2 p-1 rounded-full hover:bg-white/10"
+                whileHover={{ scale: 1.1 }}
+                whileTap={{ scale: 0.9 }}
+                onClick={() => setSearchQuery('')}
+              >
+                <X className="w-4 h-4 text-gray-400" />
+              </motion.button>
+            )}
             <motion.button
               className="absolute right-2 top-1/2 transform -translate-y-1/2 glass-button p-2 rounded-lg"
               whileHover={{ scale: 1.05 }}
@@ -102,21 +130,54 @@ const HomePage: React.FC = () => {
           {/* Quick Actions */}
           <div className="flex space-x-4 mt-4">
             {[
-              { icon: MapPin, label: "Nearby", color: "text-green-400" },
-              { icon: DollarSign, label: "Cheapest", color: "text-yellow-400" },
-              { icon: Clock, label: "Available", color: "text-blue-400" },
-            ].map(({ icon: Icon, label, color }) => (
+              { icon: MapPin, label: "Nearby", color: "text-green-400", filter: "nearby" as FilterType },
+              { icon: DollarSign, label: "Cheapest", color: "text-yellow-400", filter: "cheapest" as FilterType },
+              { icon: Clock, label: "Available", color: "text-blue-400", filter: "available" as FilterType },
+            ].map(({ icon: Icon, label, color, filter }) => (
               <motion.button
                 key={label}
-                className="glass-button flex-1 py-3 rounded-xl flex items-center justify-center space-x-2"
+                className={`glass-button flex-1 py-3 rounded-xl flex items-center justify-center space-x-2 ${
+                  activeFilter === filter ? 'ring-2 ring-blue-400/50 bg-blue-500/20' : ''
+                }`}
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
+                onClick={() => setActiveFilter(activeFilter === filter ? 'all' : filter)}
               >
                 <Icon className={`w-4 h-4 ${color}`} />
                 <span className="text-sm text-gray-300">{label}</span>
               </motion.button>
             ))}
           </div>
+          
+          {/* Location Status */}
+          {(locationError || isLoadingLocation) && (
+            <motion.div
+              className="mt-4 p-3 rounded-xl bg-orange-500/20 border border-orange-500/30"
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+            >
+              <div className="flex items-center space-x-2">
+                {isLoadingLocation ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-orange-400 border-t-transparent rounded-full animate-spin" />
+                    <span className="text-sm text-orange-300">Getting your location...</span>
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle className="w-4 h-4 text-orange-400" />
+                    <span className="text-sm text-orange-300">{locationError}</span>
+                    <motion.button
+                      className="ml-auto text-xs text-orange-400 hover:text-orange-300"
+                      whileHover={{ scale: 1.05 }}
+                      onClick={requestLocation}
+                    >
+                      <Target className="w-4 h-4" />
+                    </motion.button>
+                  </>
+                )}
+              </div>
+            </motion.div>
+          )}
         </motion.div>
 
         {/* Map Preview */}
@@ -147,11 +208,22 @@ const HomePage: React.FC = () => {
           className="grid grid-cols-3 gap-4 mt-6"
           variants={itemVariants}
         >
-          {[
-            { label: "Available", value: "247", icon: Car, color: "text-green-400" },
-            { label: "Avg Price", value: "KSH 80/hr", icon: DollarSign, color: "text-yellow-400" },
-            { label: "Rating", value: "4.8★", icon: Star, color: "text-purple-400" },
-          ].map(({ label, value, icon: Icon, color }) => (
+          {(() => {
+            const displaySpots = searchQuery ? searchResults : filteredSpots;
+            const totalAvailable = displaySpots.reduce((sum, spot) => sum + spot.availability.available, 0);
+            const avgPrice = displaySpots.length > 0 
+              ? Math.round(displaySpots.reduce((sum, spot) => sum + spot.pricing.hourly, 0) / displaySpots.length)
+              : 0;
+            const avgRating = displaySpots.length > 0
+              ? (displaySpots.reduce((sum, spot) => sum + spot.rating, 0) / displaySpots.length).toFixed(1)
+              : "0.0";
+
+            return [
+              { label: "Available", value: totalAvailable.toString(), icon: Car, color: "text-green-400" },
+              { label: "Avg Price", value: `KSH ${avgPrice}/hr`, icon: DollarSign, color: "text-yellow-400" },
+              { label: "Rating", value: `${avgRating}★`, icon: Star, color: "text-purple-400" },
+            ];
+          })().map(({ label, value, icon: Icon, color }) => (
             <motion.div
               key={label}
               className="glass-card rounded-xl p-4 text-center"
@@ -170,12 +242,29 @@ const HomePage: React.FC = () => {
           variants={itemVariants}
         >
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-xl font-semibold text-white">Recommended Spots</h2>
+            <div>
+              <h2 className="text-xl font-semibold text-white">
+                {searchQuery ? 'Search Results' : 
+                 activeFilter === 'nearby' ? 'Nearby Spots' :
+                 activeFilter === 'cheapest' ? 'Cheapest Spots' :
+                 activeFilter === 'available' ? 'Available Spots' :
+                 'Recommended Spots'}
+              </h2>
+              {userLocation && activeFilter === 'nearby' && (
+                <p className="text-xs text-gray-400 mt-1">
+                  Sorted by distance from your location
+                </p>
+              )}
+            </div>
             <motion.button
-              className="text-blue-400 text-sm"
+              className="text-blue-400 text-sm flex items-center space-x-1"
               whileHover={{ scale: 1.05 }}
+              onClick={() => setShowAllSpots(true)}
             >
-              View All
+              <span>View All</span>
+              <span className="text-xs bg-blue-500/20 px-2 py-1 rounded-full">
+                {searchQuery ? searchResults.length : filteredSpots.length}
+              </span>
             </motion.button>
           </div>
 
@@ -189,7 +278,7 @@ const HomePage: React.FC = () => {
             </div>
           ) : (
             <div className="space-y-4">
-              {parkingSpots.slice(0, 3).map((spot, index) => (
+              {(searchQuery ? searchResults : filteredSpots).slice(0, 3).map((spot, index) => (
                 <motion.div
                   key={spot.id}
                   initial={{ opacity: 0, x: -20 }}
@@ -199,6 +288,33 @@ const HomePage: React.FC = () => {
                   <PremiumParkingCard spot={spot} />
                 </motion.div>
               ))}
+              
+              {(searchQuery ? searchResults : filteredSpots).length === 0 && (
+                <motion.div
+                  className="glass-card rounded-xl p-8 text-center"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                >
+                  <Search className="w-12 h-12 text-gray-400 mx-auto mb-4" />
+                  <h3 className="text-lg font-semibold text-white mb-2">
+                    {searchQuery ? 'No results found' : 'No parking spots available'}
+                  </h3>
+                  <p className="text-gray-400 text-sm">
+                    {searchQuery 
+                      ? `Try adjusting your search for "${searchQuery}"` 
+                      : 'Try changing your filter or check back later'}
+                  </p>
+                  {searchQuery && (
+                    <motion.button
+                      className="mt-4 glass-button px-4 py-2 rounded-lg text-sm"
+                      whileHover={{ scale: 1.05 }}
+                      onClick={() => setSearchQuery('')}
+                    >
+                      Clear search
+                    </motion.button>
+                  )}
+                </motion.div>
+              )}
             </div>
           )}
         </motion.div>
@@ -255,6 +371,75 @@ const HomePage: React.FC = () => {
           ))}
         </div>
       </motion.nav>
+      
+      {/* View All Modal */}
+      <AnimatePresence>
+        {showAllSpots && (
+          <motion.div
+            className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+          >
+            <motion.div
+              className="glass-card rounded-2xl p-6 w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col"
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+            >
+              <div className="flex items-center justify-between mb-6">
+                <div>
+                  <h3 className="text-xl font-bold text-white">
+                    All {searchQuery ? 'Search Results' : 
+                        activeFilter === 'nearby' ? 'Nearby Spots' :
+                        activeFilter === 'cheapest' ? 'Cheapest Spots' :
+                        activeFilter === 'available' ? 'Available Spots' :
+                        'Parking Spots'}
+                  </h3>
+                  <p className="text-sm text-gray-400">
+                    {(searchQuery ? searchResults : filteredSpots).length} spots found
+                  </p>
+                </div>
+                <motion.button
+                  className="p-2 rounded-full hover:bg-white/10"
+                  whileHover={{ scale: 1.1 }}
+                  whileTap={{ scale: 0.9 }}
+                  onClick={() => setShowAllSpots(false)}
+                >
+                  <X className="w-5 h-5 text-gray-400" />
+                </motion.button>
+              </div>
+              
+              <div className="flex-1 overflow-y-auto space-y-4">
+                {(searchQuery ? searchResults : filteredSpots).map((spot, index) => (
+                  <motion.div
+                    key={spot.id}
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: index * 0.05 }}
+                  >
+                    <PremiumParkingCard spot={spot} />
+                  </motion.div>
+                ))}
+                
+                {(searchQuery ? searchResults : filteredSpots).length === 0 && (
+                  <div className="text-center py-12">
+                    <Search className="w-16 h-16 text-gray-400 mx-auto mb-4" />
+                    <h4 className="text-lg font-semibold text-white mb-2">
+                      No parking spots found
+                    </h4>
+                    <p className="text-gray-400">
+                      {searchQuery 
+                        ? `No results for "${searchQuery}"` 
+                        : 'Try adjusting your filters'}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };
