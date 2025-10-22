@@ -1,25 +1,36 @@
 import React from 'react';
-import logo from './logo.svg';
-import './App.css';
+import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { AnimatePresence } from 'framer-motion';
+import SplashScreen from './components/SplashScreen';
+import HomePage from './pages/HomePage';
+import MapPage from './pages/MapPage';
+import BookingPage from './pages/BookingPage';
+import AdminDashboard from './pages/AdminDashboard';
+import { ThemeProvider } from './contexts/ThemeContext';
+import { ParkingProvider } from './contexts/ParkingContext';
+import { NotificationProvider } from './components/NotificationSystem';
 
 function App() {
   return (
-    <div className="App">
-      <header className="App-header">
-        <img src={logo} className="App-logo" alt="logo" />
-        <p>
-          Edit <code>src/App.tsx</code> and save to reload.
-        </p>
-        <a
-          className="App-link"
-          href="https://reactjs.org"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Learn React
-        </a>
-      </header>
-    </div>
+    <ThemeProvider>
+      <NotificationProvider>
+        <ParkingProvider>
+          <Router>
+            <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
+              <AnimatePresence mode="wait">
+                <Routes>
+                  <Route path="/" element={<SplashScreen />} />
+                  <Route path="/home" element={<HomePage />} />
+                  <Route path="/map" element={<MapPage />} />
+                  <Route path="/booking/:parkingId" element={<BookingPage />} />
+                  <Route path="/admin" element={<AdminDashboard />} />
+                </Routes>
+              </AnimatePresence>
+            </div>
+          </Router>
+        </ParkingProvider>
+      </NotificationProvider>
+    </ThemeProvider>
   );
 }
 

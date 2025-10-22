@@ -1,0 +1,44 @@
+/* Custom Mapbox marker styles */
+.parking-marker {
+  cursor: pointer;
+  transition: transform 0.2s ease;
+}
+
+.parking-marker:hover {
+  transform: scale(1.1);
+}
+
+.parking-marker .relative {
+  position: relative;
+}
+
+/* Mapbox controls styling */
+.mapboxgl-ctrl-group {
+  background: rgba(255, 255, 255, 0.1) !important;
+  backdrop-filter: blur(10px) !important;
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  border-radius: 8px !important;
+}
+
+.mapboxgl-ctrl-group button {
+  background: transparent !important;
+  color: white !important;
+}
+
+.mapboxgl-ctrl-group button:hover {
+  background: rgba(255, 255, 255, 0.1) !important;
+}
+
+/* Custom popup styling */
+.mapboxgl-popup-content {
+  background: rgba(0, 0, 0, 0.8) !important;
+  backdrop-filter: blur(10px) !important;
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  border-radius: 12px !important;
+  color: white !important;
+  padding: 16px !important;
+}
+
+.mapboxgl-popup-tip {
+  border-top-color: rgba(0, 0, 0, 0.8) !important;
+}
