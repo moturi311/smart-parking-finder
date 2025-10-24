@@ -1,3 +1,10 @@
+**COLLABORATOR**
+BENSO MAINA
+SIMON MWANGI
+ANDREW ONYANGO
+ROBERT OCHIENG
+BRIAN MOTURI
+
 # 🇰🇪 Smart Parking Nairobi
 
 A ultra-premium, AI-powered parking finder application for Nairobi, Kenya with immersive animations, glass morphism design, M-Pesa integration, and real-time analytics.
